@@ -18,13 +18,13 @@ type FleetEntry struct {
 
 // FleetResult is one node's outcome.
 type FleetResult struct {
-	Name    string  `json:"name"`
-	Vote    string  `json:"vote_account"`
-	Status  string  `json:"status"`
-	Score   *int    `json:"score,omitempty"`
-	Runway  *float64 `json:"runway_epochs,omitempty"`
-	Missed  uint64  `json:"missed_slots"`
-	Err     string  `json:"error,omitempty"`
+	Name   string   `json:"name"`
+	Vote   string   `json:"vote_account"`
+	Status string   `json:"status"`
+	Score  *int     `json:"score,omitempty"`
+	Runway *float64 `json:"runway_epochs,omitempty"`
+	Missed uint64   `json:"missed_slots"`
+	Err    string   `json:"error,omitempty"`
 }
 
 // LoadFleet reads the fleet file (JSON keeps the binary dependency-free).

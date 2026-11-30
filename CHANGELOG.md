@@ -4,6 +4,10 @@ All notable changes are documented here. The format follows Keep a Changelog and
 
 ## [Unreleased]
 
+### Fixed
+
+- `vigil duties` reads block production from the response's `value` object and reports the leader slots, blocks and skip rate of the configured vote account's own identity. The request also stops pinning a slot range that could span two epochs, or underflow on a cluster younger than one epoch.
+
 ## [0.1.0] - 2026-11-09
 
 ### Added
