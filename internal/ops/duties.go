@@ -52,13 +52,11 @@ func Duties(ctx context.Context, c *rpc.Client, voteAccount string, epochInfo *r
 	if !found || account.NodePubkey == "" {
 		return DutyRow{Epoch: epochInfo.Epoch}, fmt.Errorf("vote account %s is not registered, so its block production cannot be attributed", voteAccount)
 	}
-	var prod rpc.BlockProduction
-	params := []any{map[string]any{
-		"identity":   account.NodePubkey,
-		"commitment": "confirmed",
-		"range":      map[string]any{"firstSlot": epochInfo.AbsoluteSlot - 432000, "lastSlot": epochInfo.AbsoluteSlot},
-	}}
-	if err := c.Call(ctx, "getBlockProduction", params, &prod); err != nil {
+	// Without a range the RPC reports the current epoch, which is the epoch
+	// DutyRow.Epoch names; an explicit range could span two epochs or underflow
+	// on a young cluster.
+	prod, err := c.GetBlockProduction(ctx, account.NodePubkey, "confirmed")
+	if err != nil {
 		return DutyRow{}, err
 	}
 	stats, ok := prod.Value.ByIdentity[account.NodePubkey]

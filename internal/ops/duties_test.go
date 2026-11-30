@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ValidatorStack/solana-vigil/internal/rpc"
@@ -86,5 +87,51 @@ func TestDutiesReportsUnknownWhenTheIdentityHasNoProduction(t *testing.T) {
 	}
 	if row.LeaderSlots != 0 || row.Blocks != 0 {
 		t.Fatalf("a failed observation became a value: %+v", row)
+	}
+}
+
+// The RPC reports the current epoch when no range is given, and that is the
+// epoch the row is labelled with. An explicit range could span two epochs.
+func TestDutiesAsksForTheVoteAccountsIdentityWithinOneEpoch(t *testing.T) {
+	var params string
+	client := dutiesServer(t, `"`+targetNode+`":[12,9]`, func(method string, raw json.RawMessage) {
+		if method == "getBlockProduction" {
+			params = string(raw)
+		}
+	})
+	epoch := rpc.EpochInfo{AbsoluteSlot: 1000, Epoch: 7, SlotIndex: 40, SlotsInEpoch: 432000}
+
+	row, err := Duties(context.Background(), client, targetVote, &epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Epoch != 7 {
+		t.Fatalf("epoch = %d", row.Epoch)
+	}
+	if !strings.Contains(params, `"identity":"`+targetNode+`"`) {
+		t.Fatalf("request does not filter by the vote account's identity: %s", params)
+	}
+	if strings.Contains(params, "range") || strings.Contains(params, "firstSlot") {
+		t.Fatalf("request pins a slot range: %s", params)
+	}
+}
+
+// A cluster young enough that the current slot is below one epoch still gets a
+// request the RPC accepts: the previous implementation computed a negative
+// firstSlot, which wraps around as uint64.
+func TestDutiesDoesNotUnderflowOnAYoungCluster(t *testing.T) {
+	var params string
+	client := dutiesServer(t, `"`+targetNode+`":[12,9]`, func(method string, raw json.RawMessage) {
+		if method == "getBlockProduction" {
+			params = string(raw)
+		}
+	})
+	epoch := rpc.EpochInfo{AbsoluteSlot: 900, Epoch: 0, SlotIndex: 900, SlotsInEpoch: 432000}
+
+	if _, err := Duties(context.Background(), client, targetVote, &epoch); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(params, "firstSlot") {
+		t.Fatalf("request pins a slot range on a young cluster: %s", params)
 	}
 }
