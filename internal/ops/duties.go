@@ -9,11 +9,11 @@ import (
 
 // DutyRow is one epoch's leader performance for a validator.
 type DutyRow struct {
-	Epoch        uint64  `json:"epoch"`
-	LeaderSlots  uint64  `json:"leader_slots"`
-	Blocks       uint64  `json:"blocks"`
-	Missed       uint64  `json:"missed"`
-	SkipRatePct  float64 `json:"skip_rate_pct"`
+	Epoch       uint64  `json:"epoch"`
+	LeaderSlots uint64  `json:"leader_slots"`
+	Blocks      uint64  `json:"blocks"`
+	Missed      uint64  `json:"missed"`
+	SkipRatePct float64 `json:"skip_rate_pct"`
 }
 
 // Rewards summarises inflation rewards for the vote account.
@@ -34,6 +34,9 @@ type inflationReward struct {
 
 // Duties asks the cluster for the vote account's recent leader performance.
 // It uses getBlockProduction, which reports produced blocks per leader slot.
+// The response is keyed by validator identity, so the vote account is resolved
+// to its node identity first: an endpoint that serves several validators must
+// not attribute another identity's production to this vote account.
 func Duties(ctx context.Context, c *rpc.Client, voteAccount string, epochInfo *rpc.EpochInfo) (DutyRow, error) {
 	if epochInfo == nil {
 		var ei rpc.EpochInfo
@@ -42,34 +45,34 @@ func Duties(ctx context.Context, c *rpc.Client, voteAccount string, epochInfo *r
 		}
 		epochInfo = &ei
 	}
-	var prod struct {
-		Range struct {
-			FirstSlot uint64 `json:"firstSlot"`
-			LastSlot  uint64 `json:"lastSlot"`
-		} `json:"range"`
-		ByIdentity map[string][]uint64 `json:"byIdentity"`
-	}
-	params := map[string]any{
-		"commitment": "confirmed",
-		"range":      map[string]any{"firstSlot": epochInfo.AbsoluteSlot - 432000, "lastSlot": epochInfo.AbsoluteSlot},
-	}
-	if err := c.Call(ctx, "getBlockProduction", []any{params}, &prod); err != nil {
+	account, _, found, err := c.GetVoteAccount(ctx, voteAccount, "confirmed")
+	if err != nil {
 		return DutyRow{}, err
 	}
-	for _, v := range prod.ByIdentity {
-		if len(v) != 2 {
-			continue
-		}
-		row := DutyRow{Epoch: epochInfo.Epoch, LeaderSlots: v[0], Blocks: v[1]}
-		if row.LeaderSlots > row.Blocks {
-			row.Missed = row.LeaderSlots - row.Blocks
-		}
-		if row.LeaderSlots > 0 {
-			row.SkipRatePct = float64(row.Missed) / float64(row.LeaderSlots) * 100
-		}
-		return row, nil
+	if !found || account.NodePubkey == "" {
+		return DutyRow{Epoch: epochInfo.Epoch}, fmt.Errorf("vote account %s is not registered, so its block production cannot be attributed", voteAccount)
 	}
-	return DutyRow{Epoch: epochInfo.Epoch}, fmt.Errorf("vote account not present in block production data")
+	var prod rpc.BlockProduction
+	params := []any{map[string]any{
+		"identity":   account.NodePubkey,
+		"commitment": "confirmed",
+		"range":      map[string]any{"firstSlot": epochInfo.AbsoluteSlot - 432000, "lastSlot": epochInfo.AbsoluteSlot},
+	}}
+	if err := c.Call(ctx, "getBlockProduction", params, &prod); err != nil {
+		return DutyRow{}, err
+	}
+	stats, ok := prod.Value.ByIdentity[account.NodePubkey]
+	if !ok || len(stats) != 2 {
+		return DutyRow{Epoch: epochInfo.Epoch}, fmt.Errorf("identity %s produced no leader slots in the current epoch", account.NodePubkey)
+	}
+	row := DutyRow{Epoch: epochInfo.Epoch, LeaderSlots: stats[0], Blocks: stats[1]}
+	if row.LeaderSlots > row.Blocks {
+		row.Missed = row.LeaderSlots - row.Blocks
+	}
+	if row.LeaderSlots > 0 {
+		row.SkipRatePct = float64(row.Missed) / float64(row.LeaderSlots) * 100
+	}
+	return row, nil
 }
 
 // Rewards fetches inflation rewards for the last n epochs.
